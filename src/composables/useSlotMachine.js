@@ -1,125 +1,118 @@
 import { ref, reactive } from 'vue'
-import { SYMBOLS } from '../three/SlotScene.js'
+import { SYMBOLS, PAYLINES } from '../three/SlotScene.js'
 
-// Payout table: [symbolIndex, symbolIndex, symbolIndex] → multiplier
-// -1 means ANY symbol
+// Payout table: consecutive matches from left across a payline
+// sym: -1=any, otherwise specific SYMBOLS id
+// minMatch: minimum consecutive symbols from reel 0
 const PAYTABLE = [
-  // Jackpot: three 7s
-  { match: [0, 0, 0], multiplier: 100, label: '🎰 JACKPOT!', tier: 3 },
-  // Three diamonds
-  { match: [3, 3, 3], multiplier: 50, label: '💎 BIG WIN!', tier: 3 },
-  // Three bells
-  { match: [2, 2, 2], multiplier: 20, label: '🔔 NICE!', tier: 2 },
-  // Three cherries
-  { match: [1, 1, 1], multiplier: 15, label: '🍒 SWEET!', tier: 2 },
-  // Three BARs
-  { match: [4, 4, 4], multiplier: 10, label: 'BAR BAR BAR', tier: 2 },
-  // Three lemons
-  { match: [5, 5, 5], multiplier: 8,  label: '🍋 CITRUS!', tier: 1 },
-  // Any two 7s
-  { match: [0, 0, -1], multiplier: 5,  label: 'TWO 7s', tier: 1 },
-  { match: [0, -1, 0], multiplier: 5,  label: 'TWO 7s', tier: 1 },
-  { match: [-1, 0, 0], multiplier: 5,  label: 'TWO 7s', tier: 1 },
-  // Any two same symbols
-  { match: [-2, -2, -1], multiplier: 2, label: 'TWO MATCH', tier: 1 },
-  { match: [-2, -1, -2], multiplier: 2, label: 'TWO MATCH', tier: 1 },
-  { match: [-1, -2, -2], multiplier: 2, label: 'TWO MATCH', tier: 1 },
+  { sym:  0, minMatch: 5, multiplier: 200, label: '★ JACKPOT ★',    tier: 3 },
+  { sym:  3, minMatch: 5, multiplier: 100, label: '💎 GRAND',        tier: 3 },
+  { sym:  0, minMatch: 4, multiplier:  50, label: 'FOUR 7s',         tier: 3 },
+  { sym:  2, minMatch: 5, multiplier:  40, label: '🔔🔔🔔🔔🔔',      tier: 2 },
+  { sym:  3, minMatch: 4, multiplier:  30, label: 'FOUR 💎',         tier: 2 },
+  { sym:  6, minMatch: 5, multiplier:  25, label: '⭐⭐⭐⭐⭐',       tier: 2 },
+  { sym:  1, minMatch: 5, multiplier:  20, label: '🍒🍒🍒🍒🍒',      tier: 2 },
+  { sym:  4, minMatch: 5, multiplier:  15, label: 'BAR×5',           tier: 2 },
+  { sym:  5, minMatch: 5, multiplier:  12, label: '🍋🍋🍋🍋🍋',      tier: 1 },
+  { sym:  2, minMatch: 4, multiplier:  10, label: 'FOUR 🔔',         tier: 1 },
+  { sym: -1, minMatch: 5, multiplier:   8, label: '5 IN A ROW',      tier: 1 },
+  { sym:  0, minMatch: 3, multiplier:   5, label: 'THREE 7s',        tier: 1 },
+  { sym:  3, minMatch: 3, multiplier:   4, label: 'THREE 💎',        tier: 1 },
+  { sym: -1, minMatch: 4, multiplier:   3, label: '4 IN A ROW',      tier: 1 },
+  { sym: -1, minMatch: 3, multiplier:   2, label: '3 IN A ROW',      tier: 1 },
 ]
 
-function evaluate(results) {
-  // -2 means "wildcard pair" — check if two specific symbols match
+// Evaluate a single payline (array of 5 symbol ids)
+function evalLine(lineSymbols) {
   for (const rule of PAYTABLE) {
-    let matches = true
-    let wildVal = -1
-
-    for (let i = 0; i < 3; i++) {
-      const ruleSlot = rule.match[i]
-
-      if (ruleSlot === -1) {
-        // any symbol ok
-        continue
-      } else if (ruleSlot === -2) {
-        // wildcard pair: all -2 slots must match each other
-        if (wildVal === -1) {
-          wildVal = results[i]
-        } else if (results[i] !== wildVal) {
-          matches = false
-          break
-        }
+    // Count consecutive matches from left
+    let match = 0
+    for (let i = 0; i < lineSymbols.length; i++) {
+      if (rule.sym === -1 || lineSymbols[i] === rule.sym) {
+        match++
       } else {
-        // exact match required
-        if (results[i] !== ruleSlot) {
-          matches = false
-          break
-        }
+        break
       }
     }
-
-    if (matches) return rule
+    if (match >= rule.minMatch) {
+      return { ...rule, match }
+    }
   }
-
   return null
 }
 
-export function useSlotMachine() {
-  const credits = ref(1000)
-  const bet = ref(10)
-  const spinning = ref(false)
-  const message = ref('GOOD LUCK!')
-  const messageType = ref('idle')  // idle | win | lose | jackpot
-  const lastResults = ref(null)
-  const totalWon = ref(0)
-  const spinCount = ref(0)
+// Evaluate all 5 paylines, return the best win
+function evaluate(grid) {
+  // grid[reelIdx][row]
+  let bestWin  = null
+  let bestLine = -1
 
-  const stats = reactive({
-    spins: 0,
-    wins: 0,
-    biggestWin: 0,
+  PAYLINES.forEach((payline, li) => {
+    const lineSymbols = payline.rows.map((row, ri) => grid[ri][row])
+    const win = evalLine(lineSymbols)
+    if (win) {
+      if (!bestWin || win.multiplier > bestWin.multiplier) {
+        bestWin  = win
+        bestLine = li
+      }
+    }
   })
 
-  function setBet(amount) {
+  return bestWin ? { win: bestWin, lineIdx: bestLine } : null
+}
+
+export function useSlotMachine() {
+  const credits    = ref(1000)
+  const bet        = ref(10)
+  const spinning   = ref(false)
+  const message    = ref('GOOD LUCK!')
+  const messageType = ref('idle')
+  const totalWon   = ref(0)
+  const stats      = reactive({ spins: 0, wins: 0, biggestWin: 0 })
+  const lastWinLine = ref(-1)
+
+  function setBet(v) {
     if (spinning.value) return
-    bet.value = Math.max(10, Math.min(amount, credits.value))
+    bet.value = Math.max(10, Math.min(v, credits.value))
   }
 
   function spin(scene) {
     if (spinning.value) return
     if (credits.value < bet.value) {
-      message.value = 'INSUFFICIENT CREDITS'
+      message.value    = 'INSUFFICIENT CREDITS'
       messageType.value = 'lose'
       return
     }
 
     credits.value -= bet.value
-    spinning.value = true
+    spinning.value  = true
     stats.spins++
-    spinCount.value++
-    message.value = 'SPINNING...'
+    message.value    = 'SPINNING…'
     messageType.value = 'idle'
+    lastWinLine.value = -1
 
-    scene.spin((results) => {
+    scene.spin((grid) => {
       spinning.value = false
-      lastResults.value = results
 
-      const winRule = evaluate(results)
-
-      if (winRule) {
-        const won = bet.value * winRule.multiplier
+      const result = evaluate(grid)
+      if (result) {
+        const { win, lineIdx } = result
+        const won = bet.value * win.multiplier
         credits.value += won
         totalWon.value += won
         stats.wins++
         if (won > stats.biggestWin) stats.biggestWin = won
 
-        message.value = `${winRule.label} +${won}`
-        messageType.value = winRule.tier >= 3 ? 'jackpot' : 'win'
-        scene.triggerWin(winRule.tier)
+        message.value     = `${win.label}  +${won}`
+        messageType.value  = win.tier >= 3 ? 'jackpot' : 'win'
+        lastWinLine.value  = lineIdx
+        scene.triggerWin(win.tier, lineIdx)
       } else {
-        message.value = `NO WIN — TRY AGAIN`
-        messageType.value = 'lose'
+        message.value     = 'NO WIN — TRY AGAIN'
+        messageType.value  = 'lose'
       }
 
-      // Auto-replenish
-      if (credits.value < bet.value && credits.value < 10) {
+      if (credits.value < 10) {
         credits.value = 1000
         message.value = 'RELOADED — 1000 CREDITS'
         messageType.value = 'idle'
@@ -128,17 +121,9 @@ export function useSlotMachine() {
   }
 
   return {
-    credits,
-    bet,
-    spinning,
-    message,
-    messageType,
-    lastResults,
-    totalWon,
-    spinCount,
-    stats,
-    setBet,
-    spin,
-    SYMBOLS,
+    credits, bet, spinning, message, messageType,
+    totalWon, stats, lastWinLine,
+    setBet, spin,
+    SYMBOLS, PAYLINES,
   }
 }
